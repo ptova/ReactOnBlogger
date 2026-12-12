@@ -39,14 +39,34 @@ Create gitignored files (never commit these):
 }
 ```
 
-Optional Vite env overrides:
+Optional Vite env overrides / `#HiddenEnv` keys:
 
 | Variable | Purpose |
 | --- | --- |
 | `VITE_MAIN_POST_SOURCE_URL` | HTML page to scrape (defaults to `examplePostSource.html`) |
 | `VITE_APPS_SCRIPT_URL` | Overrides `APPS_SCRIPT_URL` from `hiddenEnv.json` |
+| `VITE_AUTHOR_MAP_URL` / `AUTHOR_MAP_URL` | Permalink of the `NO_SHOW` post with `#author_details_json` (numeric label → author name) |
+| `VITE_AUTHOR_MAP_POST_ID` / `AUTHOR_MAP_POST_ID` | That post’s Blogger id — excluded from the feed (label `NO_SHOW` is also excluded) |
 
 In production, the same values are injected into a `#HiddenEnv` element in the Blogger theme (`data-info` JSON). Nothing secret belongs there — only public URLs.
+
+Site-meta post body (`#author_details_json`) is structured JSON:
+
+```json
+{
+  "updated": "2026-12-12",
+  "authors": [{ "label": "61", "name": "SomeAuthor", "count": 4, "latest": "2022-10-15" }],
+  "nav": {
+    "fav": [{ "title": "Pixiv FAV", "labels": ["Pixiv", "FAV"], "count": 10 }],
+    "new": [{ "title": "ALL New", "labels": ["NEW"], "count": 15 }],
+    "type": [{ "title": "Pixiv", "labels": ["Pixiv"], "count": 10 }]
+  }
+}
+```
+
+`authors` drive first-label display names; `nav` fills the FAV / NEW / Type dropdowns in the top bar (`/?label=…` AND filters). A legacy flat `{ "61": "Name" }` document is still accepted for authors only.
+
+**Local / offline:** `npm run dev` defaults the feed to `examplePostSource.html` and site meta to [`public/exampleAuthorMap.html`](public/exampleAuthorMap.html). Override with `VITE_AUTHOR_MAP_URL` only when you want the live Blogger post.
 
 ## Architecture
 

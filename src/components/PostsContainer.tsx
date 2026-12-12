@@ -22,6 +22,7 @@ import {
     showingToExternalCursor,
     toShowingParam,
 } from '../shared/utils.ts';
+import { authorsToMap, filterFeedPosts, getSiteMeta } from '../services/siteMetaService.ts';
 
 // Memoize PostCard so that only cards whose props actually change re-render.
 // This is critical for virtual-scroll performance since the parent re-renders
@@ -120,6 +121,8 @@ export function PostsContainer() {
      */
     const [modalImageUrl, setModalImageUrl] = useState<string[] | null>(null);
     const galleryUrlsRef = useRef<string[] | null>(null);
+    /** Numeric label → author name from the NO_SHOW map post (empty until loaded). */
+    const [authorMap, setAuthorMap] = useState<Record<string, string>>({});
     /**
      * Guards against duplicate fetch requests. The auto-load effect can fire
      // multiple times before the previous fetch completes; this ref ensures
@@ -161,6 +164,17 @@ export function PostsContainer() {
         setScrollToIndexRequest(null);
         loadTriggeredRef.current = false;
     }, [postSource, labelsKey]);
+
+    // Load site meta once (authors + curated nav live in the NO_SHOW post).
+    useEffect(() => {
+        let cancelled = false;
+        getSiteMeta().then((meta) => {
+            if (!cancelled) setAuthorMap(authorsToMap(meta.authors));
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     /**
      * Home / brand nav: same-route Link used to no-op. NavBar now navigates with
@@ -244,6 +258,7 @@ export function PostsContainer() {
             }
 
             const loadFn = getService(postSource);
+            const { AUTHOR_MAP_POST_ID } = await getConfig();
             // Local/sample sources cannot hit Blogger `/search`; keep paging and
             // filter client-side until we collect a batch (or run out of pages).
             const matched: Post[] = [];
@@ -253,9 +268,11 @@ export function PostsContainer() {
                 const res = await loadFn(pageCursor);
                 nextUrlOut = res.nextUrl;
                 const serverFiltered = isBloggerLabelSearchUrl(pageCursor ?? null);
-                const batch = (postSource === 'internal' && labels.length > 0 && !serverFiltered)
+                const labeled = (postSource === 'internal' && labels.length > 0 && !serverFiltered)
                     ? filterPostsByLabels(res.newPosts, labels)
                     : res.newPosts;
+                // Drop the author-map meta post (by id and/or NO_SHOW label).
+                const batch = filterFeedPosts(labeled, AUTHOR_MAP_POST_ID);
                 matched.push(...batch);
                 if (serverFiltered || labels.length === 0 || matched.length > 0 || !res.nextUrl) {
                     break;
@@ -418,7 +435,7 @@ export function PostsContainer() {
     // Build the element array for the virtual scroll list.
     // MemoizedPostCard avoids re-rendering cards whose post data hasn't changed.
     const elements = state.posts.map((post) => (
-        <MemoizedPostCard key={post.id} post={post} onImageClick={openImageModal} />
+        <MemoizedPostCard key={post.id} post={post} onImageClick={openImageModal} authorMap={authorMap} />
     ));
 
     return (

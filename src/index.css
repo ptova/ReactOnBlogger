@@ -79,16 +79,15 @@
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    overflow-x: hidden;
+    /* No overflow-x here: it breaks CollapsibleHeader position:sticky. */
 }
 
 html,
 body {
     margin: 0;
-    /* Long unbroken post URLs can widen the document; clip so Blogger's
-       theme background does not show a sideways strip + bottom scrollbar. */
-    overflow-x: hidden;
     max-width: 100%;
+    /* No overflow-x:hidden on document ancestors — same sticky breakage.
+       PostCard prose already clips long unbroken URLs. */
 }
 
 h1,

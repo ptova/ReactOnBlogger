@@ -14,6 +14,16 @@ export interface Config {
      * Only needed if the external post source is used.
      */
     APPS_SCRIPT_URL: string;
+    /**
+     * Permalink of the special NO_SHOW post that holds `#author_details_json`
+     * (numeric label id → author display name). Empty disables the fetch.
+     */
+    AUTHOR_MAP_URL: string;
+    /**
+     * Blogger post id of the author-map post; excluded from the feed.
+     * Empty disables id-based exclusion (label `NO_SHOW` still filters).
+     */
+    AUTHOR_MAP_POST_ID: string;
 }
 
 /** Cached config to avoid re-parsing on every getConfig() call. */
@@ -34,11 +44,22 @@ let cachedConfig: Config | null = null;
 async function loadConfig(): Promise<Config> {
     if (import.meta.env.DEV) {
         const hiddenConfig = await import('../../hiddenEnv.json');
+        const file = hiddenConfig.default as unknown as Record<string, string>;
         const envAppsScript = import.meta.env.VITE_APPS_SCRIPT_URL;
-        const fileAppsScript = (hiddenConfig.default as unknown as Record<string, string>)['APPS_SCRIPT_URL'];
+        const fileAppsScript = file['APPS_SCRIPT_URL'];
         return {
             MAIN_POST_SOURCE_URL: import.meta.env.VITE_MAIN_POST_SOURCE_URL || 'examplePostSource.html',
             APPS_SCRIPT_URL: envAppsScript || fileAppsScript || '',
+            // Prefer a same-origin fixture so offline/`examplePostSource.html`
+            // still resolves author chips without hitting the private blog.
+            AUTHOR_MAP_URL:
+                import.meta.env.VITE_AUTHOR_MAP_URL
+                || file['AUTHOR_MAP_URL']
+                || 'exampleAuthorMap.html',
+            AUTHOR_MAP_POST_ID:
+                import.meta.env.VITE_AUTHOR_MAP_POST_ID
+                || file['AUTHOR_MAP_POST_ID']
+                || '4732512091661955026',
         };
     }
 
@@ -49,6 +70,11 @@ async function loadConfig(): Promise<Config> {
     return {
         MAIN_POST_SOURCE_URL: parsed.MAIN_POST_SOURCE_URL ?? '',
         APPS_SCRIPT_URL: parsed.APPS_SCRIPT_URL ?? '',
+        // Fall back to the known NO_SHOW permalink when theme HiddenEnv was
+        // pasted before these keys existed (same-origin fetch on the live blog).
+        AUTHOR_MAP_URL: parsed.AUTHOR_MAP_URL
+            || 'https://prova223112.blogspot.com/2026/12/noshow.html',
+        AUTHOR_MAP_POST_ID: parsed.AUTHOR_MAP_POST_ID || '4732512091661955026',
     };
 }
 

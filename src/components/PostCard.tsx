@@ -2,11 +2,14 @@ import type { Post } from '../types/Post';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { extractImageUrlsFromHtml } from '../shared/contentUtils';
+import { resolveAuthorLabel } from '../services/authorMapService';
 
 interface PostCardProps {
     post: Post;
     /** Called when an image inside the post content is clicked, with all image URLs in the post. */
     onImageClick: (imageUrl: string[]) => void;
+    /** Numeric label id → author display name (from the NO_SHOW map post). */
+    authorMap?: Record<string, string>;
 }
 
 // Tailwind class strings are pre-built as constants to avoid object recreation
@@ -16,10 +19,18 @@ const articleStyles = ['h-full', 'min-h-0', 'box-border', 'flex', 'flex-col', 'o
 const titleStyles = ['shrink-0', 'text-gray-100', 'text-xl', 'sm:text-2xl', 'md:text-3xl', 'font-bold', 'mb-3', 'sm:mb-4', 'leading-tight', 'truncate', 'max-w-full'].join(' ');
 const metaContainerStyles = ['shrink-0', 'mb-4', 'sm:mb-5', 'pb-3', 'sm:pb-4', 'border-b-2', 'border-gray-800'].join(' ');
 const dateStyles = ['text-gray-400', 'text-sm', 'block', 'mb-3'].join(' ');
-const labelsWrapperStyles = ['overflow-hidden', 'transition-all', 'duration-300', 'ease-in-out', 'relative'].join(' ');
-const labelsContainerStyles = ['flex', 'gap-2', 'flex-wrap', 'justify-evenly'].join(' ');
-const labelsContainerSingleStyles = ['flex', 'gap-2', 'flex-nowrap', 'justify-evenly'].join(' ');
+const labelsRowStyles = ['relative', 'flex', 'items-center', 'justify-center', 'gap-2', 'min-w-0'].join(' ');
+const labelsTrackStyles = ['flex', 'min-w-0', 'flex-1', 'flex-nowrap', 'items-center', 'gap-2', 'overflow-hidden'].join(' ');
+const labelsTrackCenteredStyles = [labelsTrackStyles, 'justify-center'].join(' ');
+const labelsTrackClippedStyles = [labelsTrackStyles, 'justify-start'].join(' ');
+const labelsPopupStyles = [
+    'absolute', 'left-0', 'right-0', 'top-full', 'z-20', 'mt-2',
+    'flex', 'flex-wrap', 'gap-2', 'justify-center',
+    'rounded-lg', 'border', 'border-gray-700', 'bg-gray-900', 'p-3',
+    'shadow-xl',
+].join(' ');
 const labelStyles = ['bg-gradient-to-r', 'from-purple-500', 'to-indigo-600', 'text-white', 'px-3', 'py-1', 'rounded-full', 'text-xs', 'sm:text-sm', 'font-medium', 'whitespace-nowrap', 'no-underline', 'cursor-pointer', 'hover:opacity-90', 'focus:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-white/60'].join(' ');
+const moreButtonStyles = [labelStyles, 'shrink-0', 'border-0'].join(' ');
 const separatorStyles = ['[&_.separator]:!p-0'].join(' ');
 // Fit media by both axes (contain): width ≤ card, height ≤ 60vh. Do not set
 // min-height — that forced short cards to overflow. Prose flex scroll keeps
@@ -58,19 +69,62 @@ const proseContentStyles = ['prose-content', 'flex-1', 'min-h-0', 'text-gray-300
  * content container checks if the click target is an `<a>` wrapping an `<img>`,
  * and if so, opens the image gallery modal with all post images.
  */
-export function PostCard({ post, onImageClick }: PostCardProps) {
-    const contentRef = useRef<HTMLDivElement>(null);
-    const [hoveringLabels, setHoveringLabels] = useState(false);
-    const labelsRef = useRef<HTMLDivElement>(null);
-    /** Whether the labels row overflows its container (hides the "+N" indicator when false). */
-    const [overflows, setOverflows] = useState(false);
+function labelDisplay(label: string, index: number, authorMap: Record<string, string>): string {
+    // Theme parity: only the first label is the author id.
+    return index === 0 ? resolveAuthorLabel(label, authorMap) : label;
+}
 
-    // Measure whether labels overflow after render.
-    // scrollWidth > clientWidth means content is wider than the visible area.
+export function PostCard({ post, onImageClick, authorMap = {} }: PostCardProps) {
+    const contentRef = useRef<HTMLDivElement>(null);
+    const labelsRowRef = useRef<HTMLDivElement>(null);
+    const labelsTrackRef = useRef<HTMLDivElement>(null);
+    /** Whether the single-row label track clips content (shows trailing +). */
+    const [overflows, setOverflows] = useState(false);
+    /** Overlay popup listing every label when + is clicked. */
+    const [labelsOpen, setLabelsOpen] = useState(false);
+
+    // Measure overflow whenever labels / author names / layout width change.
     useEffect(() => {
-        const el = labelsRef.current;
-        if (el) setOverflows(el.scrollWidth > el.clientWidth);
-    }, [post.labels]);
+        const track = labelsTrackRef.current;
+        if (!track) return;
+
+        const measure = () => {
+            setOverflows(track.scrollWidth > track.clientWidth + 1);
+        };
+        measure();
+
+        const observer = typeof ResizeObserver !== 'undefined'
+            ? new ResizeObserver(measure)
+            : null;
+        observer?.observe(track);
+        window.addEventListener('resize', measure);
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, [post.labels, authorMap, labelsOpen]);
+
+    // Close the labels popup on Escape / outside click.
+    // (Popup state resets on remount — MemoizedPostCard is keyed by post.id.)
+    useEffect(() => {
+        if (!labelsOpen) return;
+
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setLabelsOpen(false);
+        };
+        const onPointerDown = (event: MouseEvent | PointerEvent) => {
+            const row = labelsRowRef.current;
+            if (row && !row.contains(event.target as Node)) {
+                setLabelsOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('pointerdown', onPointerDown);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('pointerdown', onPointerDown);
+        };
+    }, [labelsOpen]);
 
     /**
      * Delegated click listener on the content container.
@@ -121,42 +175,62 @@ export function PostCard({ post, onImageClick }: PostCardProps) {
                     })}
                 </span>
                 {/*
-                  Labels container with expand-on-hover.
-                  By default, labels are in a single row with overflow hidden.
-                  On hover, max-height expands to reveal all labels (calculated
-                  as labelCount * 2rem + 1rem padding).
+                  Single clipped label row. When chips overflow, a trailing +
+                  opens an overlay popup with the full set (no hover expand).
                 */}
-                <div
-                    className={labelsWrapperStyles}
-                    style={{ maxHeight: hoveringLabels ? (post.labels.length * 2 + 1) + 'rem' : '2rem' }}
-                    onMouseEnter={() => setHoveringLabels(true)}
-                    onMouseLeave={() => setHoveringLabels(false)}
-                >
-                    <div ref={labelsRef} className={hoveringLabels ? labelsContainerStyles : labelsContainerSingleStyles}>
-                        {post.labels.map((label, index) => (
-                            <Link
-                                key={index}
-                                to={`/?label=${encodeURIComponent(label)}`}
-                                className={labelStyles}
-                                title={`Posts labeled ${label}`}
-                                onClick={(event) => event.stopPropagation()}
-                            >
-                                {label}
-                            </Link>
-                        ))}
+                <div ref={labelsRowRef} className={labelsRowStyles}>
+                    <div
+                        ref={labelsTrackRef}
+                        className={overflows ? labelsTrackClippedStyles : labelsTrackCenteredStyles}
+                    >
+                        {post.labels.map((label, index) => {
+                            const display = labelDisplay(label, index, authorMap);
+                            return (
+                                <Link
+                                    key={index}
+                                    to={`/?label=${encodeURIComponent(label)}`}
+                                    className={labelStyles}
+                                    title={display !== label ? label : `Posts labeled ${label}`}
+                                    onClick={(event) => event.stopPropagation()}
+                                >
+                                    {display}
+                                </Link>
+                            );
+                        })}
                     </div>
-                    {/*
-                      "+N" overflow indicator: shown when labels don't fit in one row
-                      and the user isn't hovering. Uses a gradient fade from the
-                      card background to transparent so it blends seamlessly.
-                    */}
-                    {overflows && !hoveringLabels && (
-                        <div style={{
-                            position: 'absolute', right: 0, top: 0,
-                            background: 'linear-gradient(to left, #111827, transparent)',
-                            paddingLeft: '2rem', height: '100%', display: 'flex', alignItems: 'center',
-                        }}>
-                            <span className={labelStyles}>+{post.labels.length - 1}</span>
+                    {overflows && (
+                        <button
+                            type="button"
+                            className={moreButtonStyles}
+                            aria-expanded={labelsOpen}
+                            aria-label={labelsOpen ? 'Hide all labels' : 'Show all labels'}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setLabelsOpen((open) => !open);
+                            }}
+                        >
+                            +
+                        </button>
+                    )}
+                    {labelsOpen && (
+                        <div className={labelsPopupStyles} role="dialog" aria-label="All labels">
+                            {post.labels.map((label, index) => {
+                                const display = labelDisplay(label, index, authorMap);
+                                return (
+                                    <Link
+                                        key={`popup-${index}`}
+                                        to={`/?label=${encodeURIComponent(label)}`}
+                                        className={labelStyles}
+                                        title={display !== label ? label : `Posts labeled ${label}`}
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            setLabelsOpen(false);
+                                        }}
+                                    >
+                                        {display}
+                                    </Link>
+                                );
+                            })}
                         </div>
                     )}
                 </div>
