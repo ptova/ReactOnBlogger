@@ -11,21 +11,40 @@ interface PostCardProps {
 
 // Tailwind class strings are pre-built as constants to avoid object recreation
 // on every render, which would break memo() optimisation in PostsContainer.
-const articleStyles = ['h-full', 'box-border', 'bg-gray-900', 'rounded-xl', 'p-4', 'sm:p-6', 'md:p-8', 'shadow-lg'].join(' ');
-const titleStyles = ['text-gray-100', 'text-xl', 'sm:text-2xl', 'md:text-3xl', 'font-bold', 'mb-3', 'sm:mb-4', 'leading-tight', 'truncate', 'max-w-full'].join(' ');
-const metaContainerStyles = ['mb-4', 'sm:mb-5', 'pb-3', 'sm:pb-4', 'border-b-2', 'border-gray-800'].join(' ');
+// Card fills its virtual-slide slot; column flex so the prose region owns leftover height.
+const articleStyles = ['h-full', 'min-h-0', 'box-border', 'flex', 'flex-col', 'overflow-hidden', 'bg-gray-900', 'rounded-xl', 'p-4', 'sm:p-6', 'md:p-8', 'shadow-lg', 'hover:shadow-xl', 'transition-shadow', 'duration-300'].join(' ');
+const titleStyles = ['shrink-0', 'text-gray-100', 'text-xl', 'sm:text-2xl', 'md:text-3xl', 'font-bold', 'mb-3', 'sm:mb-4', 'leading-tight', 'truncate', 'max-w-full'].join(' ');
+const metaContainerStyles = ['shrink-0', 'mb-4', 'sm:mb-5', 'pb-3', 'sm:pb-4', 'border-b-2', 'border-gray-800'].join(' ');
 const dateStyles = ['text-gray-400', 'text-sm', 'block', 'mb-3'].join(' ');
 const labelsWrapperStyles = ['overflow-hidden', 'transition-all', 'duration-300', 'ease-in-out', 'relative'].join(' ');
 const labelsContainerStyles = ['flex', 'gap-2', 'flex-wrap', 'justify-evenly'].join(' ');
 const labelsContainerSingleStyles = ['flex', 'gap-2', 'flex-nowrap', 'justify-evenly'].join(' ');
 const labelStyles = ['bg-gradient-to-r', 'from-purple-500', 'to-indigo-600', 'text-white', 'px-3', 'py-1', 'rounded-full', 'text-xs', 'sm:text-sm', 'font-medium', 'whitespace-nowrap', 'no-underline', 'cursor-pointer', 'hover:opacity-90', 'focus:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-white/60'].join(' ');
 const separatorStyles = ['[&_.separator]:!p-0'].join(' ');
-const imageStyles = ['[&_img]:!max-w-[100%]', '[&_img]:!max-h-[60vh]', '[&_iframe]:!min-h-[60vh]', '[&_img]:!w-auto', '[&_img]:!h-auto', '[&_img]:!rounded-lg', '[&_img]:!my-4'].join(' ');
-const videoStyles = ['[&_iframe]:!max-w-[100%]', '[&_iframe]:!max-h-[60vh]', '[&_iframe]:!min-h-[60vh]', '[&_iframe]:!rounded-lg'].join(' ');
+// Fit media by both axes (contain): width ≤ card, height ≤ 60vh. Do not set
+// min-height — that forced short cards to overflow. Prose flex scroll keeps
+// any leftover tall content inside the card.
+const imageStyles = ['[&_img]:!max-w-full', '[&_img]:!max-h-[60vh]', '[&_img]:!w-auto', '[&_img]:!h-auto', '[&_img]:!object-contain', '[&_img]:!rounded-lg', '[&_img]:!my-4'].join(' ');
+const videoStyles = ['[&_iframe]:!max-w-full', '[&_iframe]:!max-h-[60vh]', '[&_iframe]:!min-h-0', '[&_iframe]:!w-auto', '[&_iframe]:!rounded-lg'].join(' ');
 const imageLinkStyles = ['[&_a:has(img)]:!flex', '[&_a:has(img)]:!justify-center', '[&_a:has(img)]:!items-center', '[&_a:has(img)]:!cursor-pointer'].join(' ');
 const paragraphStyles = '[&_p]:mb-4';
 const linkStyles = ['[&_a]:text-indigo-400', '[&_a]:no-underline', '[&_a]:border-b', '[&_a]:border-transparent', '[&_a]:transition-colors', '[&_a:hover]:border-indigo-400'].join(' ');
-const proseContentStyles = ['prose-content', 'text-gray-300', 'leading-relaxed', 'text-sm', 'sm:text-base', 'max-h-[70vh]', 'overflow-y-auto', imageStyles, imageLinkStyles, paragraphStyles, linkStyles, videoStyles, separatorStyles].join(' ');
+// Long Blogger `.originalUrl` hrefs are unbroken strings; without wrap they
+// spill past the card and force a horizontal scrollbar (brown theme bleed on mobile).
+const overflowStyles = [
+    'overflow-x-hidden',
+    'overflow-wrap-anywhere',
+    '[&_a]:break-all',
+    '[&_.originalUrl]:block',
+    '[&_.originalUrl]:max-w-full',
+    '[&_img]:max-w-full',
+    '[&_table]:max-w-full',
+    '[&_pre]:max-w-full',
+    '[&_pre]:overflow-x-auto',
+].join(' ');
+// flex-1 + min-h-0 keeps the scrollbar inside the card instead of max-h-[70vh]
+// (which overflows when title/meta + 70vh exceed the short slide).
+const proseContentStyles = ['prose-content', 'flex-1', 'min-h-0', 'text-gray-300', 'leading-relaxed', 'text-sm', 'sm:text-base', 'overflow-y-auto', overflowStyles, imageStyles, imageLinkStyles, paragraphStyles, linkStyles, videoStyles, separatorStyles].join(' ');
 
 /**
  * Displays a single blog post as a full-viewport card.

@@ -252,6 +252,10 @@ export function ListWithVirtualScroll({
     // Pixel stride must match scroll math. CSS `vh` drifts on mobile when the
     // browser chrome shows/hides, while `viewportHeight` is intentionally sticky
     // — mixing them makes cards pop as the virtual window slides.
+    // Visual inset (old 95vh card + 5vh gap) is padding *inside* that stride,
+    // derived from the same pixel height so layout stays locked.
+    const cardInset = viewportHeight * 0.025;
+
     return (
         <div ref={containerRef} style={outerStyle}>
             <div
@@ -262,8 +266,17 @@ export function ListWithVirtualScroll({
                 }}
             >
                 {elements.slice(visibleStart, visibleEnd + 1).map((element, index) => (
-                    <div key={visibleStart + index} style={{ height: viewportHeight, flexShrink: 0 }}>
-                        {element}
+                    <div
+                        key={visibleStart + index}
+                        style={{
+                            height: viewportHeight,
+                            flexShrink: 0,
+                            boxSizing: 'border-box',
+                            paddingTop: cardInset,
+                            paddingBottom: cardInset,
+                        }}
+                    >
+                        <div style={{ height: '100%' }}>{element}</div>
                     </div>
                 ))}
             </div>

@@ -79,10 +79,16 @@
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
+    overflow-x: hidden;
 }
 
+html,
 body {
     margin: 0;
+    /* Long unbroken post URLs can widen the document; clip so Blogger's
+       theme background does not show a sideways strip + bottom scrollbar. */
+    overflow-x: hidden;
+    max-width: 100%;
 }
 
 h1,

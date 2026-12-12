@@ -114,8 +114,12 @@ export function PostsContainer() {
      * Non-null when the image gallery modal is open. Contains all image URLs
      * extracted from the post that was clicked. Using an array (vs. boolean)
      * lets the modal know which images to show.
+     *
+     * Open/close is driven by `?img=1` (see effects below) so we never flash
+     * open then clear before the search-param update commits.
      */
     const [modalImageUrl, setModalImageUrl] = useState<string[] | null>(null);
+    const galleryUrlsRef = useRef<string[] | null>(null);
     /**
      * Guards against duplicate fetch requests. The auto-load effect can fire
      // multiple times before the previous fetch completes; this ref ensures
@@ -360,14 +364,18 @@ export function PostsContainer() {
     }, [state.currentFocusIndex, state.posts, setSearchParams, seekTarget]);
 
     /**
-     * Open the image gallery and push `?img=1` so Android/iOS Back closes the
-     * modal (React Router owns history) instead of leaving the feed.
+     * Open the image gallery by pushing `?img=1`. URLs are kept in a ref until
+     * the search param commits — setting React state first raced the clear
+     * effect and immediately closed the modal.
      */
     const openImageModal = useCallback((urls: string[]) => {
         if (urls.length === 0) return;
-        setModalImageUrl(urls);
+        galleryUrlsRef.current = urls;
         setSearchParams((prev) => {
-            if (prev.get('img') === '1') return prev;
+            if (prev.get('img') === '1') {
+                setModalImageUrl(urls);
+                return prev;
+            }
             const next = new URLSearchParams(prev);
             next.set('img', '1');
             return next;
@@ -375,20 +383,26 @@ export function PostsContainer() {
     }, [setSearchParams]);
 
     /**
-     * Close gallery. If we pushed `img=1`, step history back so Back and X
-     * share the same stack; otherwise just clear state.
+     * Close gallery via history back when `img=1` is present (shared with
+     * hardware Back). The search-param effect clears modal state.
      */
     const closeImageModal = useCallback(() => {
-        setModalImageUrl(null);
         if (searchParams.get('img') === '1') {
             navigate(-1);
+            return;
         }
+        galleryUrlsRef.current = null;
+        setModalImageUrl(null);
     }, [navigate, searchParams]);
 
-    // Hardware/browser Back removes `img` → drop modal state without navigate(-1).
+    // `?img=1` ↔ modal visibility (Back pops the param; open pushes it).
     useEffect(() => {
-        if (searchParams.get('img') === '1') return;
-        setModalImageUrl((current) => (current == null ? current : null));
+        if (searchParams.get('img') === '1') {
+            setModalImageUrl(galleryUrlsRef.current);
+            return;
+        }
+        galleryUrlsRef.current = null;
+        setModalImageUrl(null);
     }, [searchParams]);
 
     /**

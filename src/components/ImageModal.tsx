@@ -95,33 +95,85 @@ export function ImageModal({ imageUrls, isOpen, onClose }: ImageModalProps) {
         if (!isOpen) return;
         setCurrentFocusIndex(0);
         scrollerRef.current?.scrollTo({ top: 0 });
+        // Focus the gallery so Arrow/Space navigate without an extra click.
+        scrollerRef.current?.focus({ preventScroll: true });
     }, [isOpen, imageUrls]);
 
     const handleClose = useCallback(() => {
         onClose();
     }, [onClose]);
 
+    const scrollToSlide = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
+        const el = scrollerRef.current;
+        if (!el) return;
+        const clamped = Math.max(0, Math.min(imageUrls.length - 1, index));
+        const slide = el.clientHeight || 1;
+        el.scrollTo({ top: clamped * slide, behavior });
+        setCurrentFocusIndex(clamped);
+    }, [imageUrls.length]);
+
+    // Lock page scroll on both html and body. Overflow often lives on <html>
+    // (so body-only hidden leaves the page scrollbar visible/usable). Fixed
+    // body + top offset also blocks iOS/Android background scroll.
     useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && isOpen) {
-                handleClose();
-            }
+        if (!isOpen) return;
+
+        const html = document.documentElement;
+        const { body } = document;
+        const scrollY = window.scrollY;
+        const prev = {
+            htmlOverflow: html.style.overflow,
+            bodyOverflow: body.style.overflow,
+            bodyPosition: body.style.position,
+            bodyTop: body.style.top,
+            bodyLeft: body.style.left,
+            bodyRight: body.style.right,
+            bodyWidth: body.style.width,
         };
 
-        if (isOpen) {
-            const prevOverflow = document.body.style.overflow;
-            document.body.style.overflow = 'hidden';
-            window.addEventListener('keydown', handleKeyDown);
-            return () => {
-                document.body.style.overflow = prevOverflow;
-                window.removeEventListener('keydown', handleKeyDown);
-            };
-        }
+        html.style.overflow = 'hidden';
+        body.style.overflow = 'hidden';
+        body.style.position = 'fixed';
+        body.style.top = `-${scrollY}px`;
+        body.style.left = '0';
+        body.style.right = '0';
+        body.style.width = '100%';
 
         return () => {
-            window.removeEventListener('keydown', handleKeyDown);
+            html.style.overflow = prev.htmlOverflow;
+            body.style.overflow = prev.bodyOverflow;
+            body.style.position = prev.bodyPosition;
+            body.style.top = prev.bodyTop;
+            body.style.left = prev.bodyLeft;
+            body.style.right = prev.bodyRight;
+            body.style.width = prev.bodyWidth;
+            window.scrollTo(0, scrollY);
         };
-    }, [isOpen, handleClose]);
+    }, [isOpen]);
+
+    // Arrow / Space gallery navigation (replaces ListWithVirtualScroll button scroll).
+    useEffect(() => {
+        if (!isOpen) return;
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                handleClose();
+                return;
+            }
+
+            const isDown = event.key === 'ArrowDown' || event.key === 'ArrowRight' || event.key === ' ' || event.code === 'Space';
+            const isUp = event.key === 'ArrowUp' || event.key === 'ArrowLeft';
+            if (!isDown && !isUp) return;
+
+            event.preventDefault();
+            if (isDown) scrollToSlide(currentFocusIndex + 1);
+            if (isUp) scrollToSlide(currentFocusIndex - 1);
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [isOpen, handleClose, scrollToSlide, currentFocusIndex]);
 
     if (!isOpen) return null;
 
@@ -143,11 +195,13 @@ export function ImageModal({ imageUrls, isOpen, onClose }: ImageModalProps) {
             style={{
                 position: 'fixed',
                 inset: 0,
-                zIndex: 50,
+                // Above feed chrome (ScrollToTopButton is z-50).
+                zIndex: 1000,
                 backgroundColor: 'rgba(0, 0, 0, 0.9)',
                 backdropFilter: 'blur(4px)',
                 // Outer shell does not scroll — only the inner snap scroller does.
                 overflow: 'hidden',
+                overscrollBehavior: 'none',
             }}
             onClick={handleOverlayClick}
             role="dialog"
@@ -196,14 +250,19 @@ export function ImageModal({ imageUrls, isOpen, onClose }: ImageModalProps) {
 
             <div
                 ref={scrollerRef}
+                tabIndex={0}
                 onScroll={handleScroll}
                 onClick={(event) => event.stopPropagation()}
                 style={{
                     height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
                     overflowY: 'auto',
                     overscrollBehavior: 'contain',
+                    touchAction: 'pan-y',
                     scrollSnapType: 'y mandatory',
                     WebkitOverflowScrolling: 'touch',
+                    outline: 'none',
                 }}
             >
                 {imageUrls.map((imageUrl, index) => {
@@ -214,6 +273,7 @@ export function ImageModal({ imageUrls, isOpen, onClose }: ImageModalProps) {
                             data-image-index={index}
                             style={{
                                 height: '100%',
+                                minHeight: '100%',
                                 width: '100%',
                                 flexShrink: 0,
                                 scrollSnapAlign: 'start',
