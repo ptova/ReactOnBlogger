@@ -24,6 +24,53 @@ export function gatherPosts(html: string): { elements: Element[]; nextUrl: strin
 }
 
 /**
+ * Resolves a post's publish date from the richest available source.
+ *
+ * Order:
+ * 1. JSON-LD `datePublished` inside the post (classic Blogger themes)
+ * 2. Parent `.date-outer > .date-header` text (archive/list themes)
+ * 3. Permalink path `/YYYY/MM/` as a last-resort calendar month
+ */
+function extractDatePublished(postElement: Element): string {
+    const scriptTag = postElement.querySelector('script[type="application/ld+json"]');
+    if (scriptTag) {
+        try {
+            const jsonLdData: JsonLdData = JSON.parse(scriptTag.textContent || '');
+            if (jsonLdData.datePublished) {
+                return jsonLdData.datePublished;
+            }
+        } catch (e) {
+            console.error('Failed to parse JSON-LD:', e);
+        }
+    }
+
+    const dateHeader = postElement
+        .closest('.date-outer')
+        ?.querySelector('.date-header')
+        ?.textContent
+        ?.trim();
+    if (dateHeader) {
+        const parsed = new Date(dateHeader);
+        if (!Number.isNaN(parsed.getTime())) {
+            // Date-only (no time) — archive themes only expose the calendar day.
+            const y = parsed.getFullYear();
+            const m = String(parsed.getMonth() + 1).padStart(2, '0');
+            const day = String(parsed.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+    }
+
+    const permalink = postElement.querySelector('.post-title.entry-title a')?.getAttribute('href') || '';
+    const pathMatch = permalink.match(/\/(\d{4})\/(\d{2})\//);
+    if (pathMatch) {
+        const [, year, month] = pathMatch;
+        return `${year}-${month}-01`;
+    }
+
+    return '';
+}
+
+/**
  * Extracts structured `Post` data from a single `.post-outer` DOM element.
  *
  * Fields are scraped from known Blogger CSS class selectors:
@@ -31,22 +78,12 @@ export function gatherPosts(html: string): { elements: Element[]; nextUrl: strin
  * - content: `.post-body.entry-content` (inner HTML)
  * - id: `a[name]` anchor
  * - labels: `.post-labels a[rel="tag"]`
- * - datePublished: JSON-LD `<script>` block
+ * - datePublished: JSON-LD, else `.date-header`, else permalink year/month
  *
  * @param postElement - A DOM element matching `.post-outer`.
  * @returns A normalised `Post` object.
  */
 export function parsePost(postElement: Element): Post {
-    const scriptTag = postElement.querySelector('script[type="application/ld+json"]');
-    let jsonLdData: JsonLdData = {};
-    if (scriptTag) {
-        try {
-            jsonLdData = JSON.parse(scriptTag.textContent || '');
-        } catch (e) {
-            console.error('Failed to parse JSON-LD:', e);
-        }
-    }
-
     const labels: string[] = [];
     const labelLinks = postElement.querySelectorAll('.post-labels a[rel="tag"]');
     labelLinks.forEach((link: Element) => {
@@ -69,7 +106,5 @@ export function parsePost(postElement: Element): Post {
     const contentElement = postElement.querySelector('.post-body.entry-content');
     const content = contentElement?.innerHTML?.trim() || '';
 
-    const datePublished = jsonLdData.datePublished || '';
-
-    return { title, content, id, labels, datePublished };
+    return { title, content, id, labels, datePublished: extractDatePublished(postElement) };
 }

@@ -1,5 +1,6 @@
 import type { Post } from '../types/Post';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { extractImageUrlsFromHtml } from '../shared/contentUtils';
 
 interface PostCardProps {
@@ -17,7 +18,7 @@ const dateStyles = ['text-gray-400', 'text-sm', 'block', 'mb-3'].join(' ');
 const labelsWrapperStyles = ['overflow-hidden', 'transition-all', 'duration-300', 'ease-in-out', 'relative'].join(' ');
 const labelsContainerStyles = ['flex', 'gap-2', 'flex-wrap', 'justify-evenly'].join(' ');
 const labelsContainerSingleStyles = ['flex', 'gap-2', 'flex-nowrap', 'justify-evenly'].join(' ');
-const labelStyles = ['bg-gradient-to-r', 'from-purple-500', 'to-indigo-600', 'text-white', 'px-3', 'py-1', 'rounded-full', 'text-xs', 'sm:text-sm', 'font-medium', 'whitespace-nowrap'].join(' ');
+const labelStyles = ['bg-gradient-to-r', 'from-purple-500', 'to-indigo-600', 'text-white', 'px-3', 'py-1', 'rounded-full', 'text-xs', 'sm:text-sm', 'font-medium', 'whitespace-nowrap', 'no-underline', 'cursor-pointer', 'hover:opacity-90', 'focus:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-white/60'].join(' ');
 const separatorStyles = ['[&_.separator]:!p-0'].join(' ');
 const imageStyles = ['[&_img]:!max-w-[100%]', '[&_img]:!max-h-[60vh]', '[&_iframe]:!min-h-[60vh]', '[&_img]:!w-auto', '[&_img]:!h-auto', '[&_img]:!rounded-lg', '[&_img]:!my-4'].join(' ');
 const videoStyles = ['[&_iframe]:!max-w-[100%]', '[&_iframe]:!max-h-[60vh]', '[&_iframe]:!min-h-[60vh]', '[&_iframe]:!rounded-lg'].join(' ');
@@ -87,8 +88,17 @@ export function PostCard({ post, onImageClick }: PostCardProps) {
 
             <div className={metaContainerStyles}>
                 <span className={dateStyles}>
-                    {new Date(post.datePublished).toLocaleDateString('en-US', {
-                        year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit',
+                    {new Date(
+                        /^\d{4}-\d{2}-\d{2}$/.test(post.datePublished)
+                            ? `${post.datePublished}T12:00:00`
+                            : post.datePublished,
+                    ).toLocaleDateString('en-US', {
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric',
+                        ...(/^\d{4}-\d{2}-\d{2}$/.test(post.datePublished)
+                            ? {}
+                            : { hour: '2-digit' as const, minute: '2-digit' as const }),
                     })}
                 </span>
                 {/*
@@ -105,7 +115,15 @@ export function PostCard({ post, onImageClick }: PostCardProps) {
                 >
                     <div ref={labelsRef} className={hoveringLabels ? labelsContainerStyles : labelsContainerSingleStyles}>
                         {post.labels.map((label, index) => (
-                            <span key={index} className={labelStyles}>{label}</span>
+                            <Link
+                                key={index}
+                                to={`/?label=${encodeURIComponent(label)}`}
+                                className={labelStyles}
+                                title={`Posts labeled ${label}`}
+                                onClick={(event) => event.stopPropagation()}
+                            >
+                                {label}
+                            </Link>
                         ))}
                     </div>
                     {/*

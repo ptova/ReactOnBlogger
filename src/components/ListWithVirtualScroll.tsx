@@ -15,8 +15,8 @@ type ScrollMode = 'window' | 'container';
 interface ScrollAdapter {
     /** Returns the current scroll offset relative to the list start. */
     getScrollTop: () => number;
-    /** Smoothly scrolls so that the item at `index` is at the top of the viewport. */
-    scrollToIndex: (index: number) => void;
+    /** Scrolls so that the item at `index` is at the top of the viewport. */
+    scrollToIndex: (index: number, behavior?: ScrollBehavior) => void;
     /** Returns the element to attach the scroll listener to (Window or HTMLElement). */
     getScrollTarget: () => HTMLElement | Window | null;
 }
@@ -34,8 +34,8 @@ function createWindowAdapter(
 ): ScrollAdapter {
     return {
         getScrollTop: () => Math.max(0, window.scrollY - getContainerTop()),
-        scrollToIndex: (index) => {
-            window.scrollTo({ top: getContainerTop() + index * getViewportHeight(), behavior: 'smooth' });
+        scrollToIndex: (index, behavior = 'smooth') => {
+            window.scrollTo({ top: getContainerTop() + index * getViewportHeight(), behavior });
         },
         getScrollTarget: () => window,
     };
@@ -51,8 +51,8 @@ function createContainerAdapter(
 ): ScrollAdapter {
     return {
         getScrollTop: () => containerRef.current?.scrollTop ?? 0,
-        scrollToIndex: (index) => {
-            containerRef.current?.scrollTo({ top: index * getViewportHeight(), behavior: 'smooth' });
+        scrollToIndex: (index, behavior = 'smooth') => {
+            containerRef.current?.scrollTo({ top: index * getViewportHeight(), behavior });
         },
         getScrollTarget: () => containerRef.current,
     };
@@ -71,6 +71,11 @@ export interface ListWithVirtualScrollProps {
     onEnter?: (index: number) => void;
     /** Whether scrolling is tied to the window or an inner scroll container. @default 'window' */
     scrollMode?: ScrollMode;
+    /**
+     * When set, instantly scroll to this index (e.g. bookmark `?showing=` restore).
+     * Parent should clear/change the value after applying if it needs to re-trigger.
+     */
+    scrollToIndexRequest?: number | null;
 }
 
 /**
@@ -97,6 +102,7 @@ export function ListWithVirtualScroll({
     onIndexChange,
     onEnter,
     scrollMode = 'window',
+    scrollToIndexRequest = null,
 }: ListWithVirtualScrollProps) {
     const isWindow = scrollMode === 'window';
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -105,6 +111,7 @@ export function ListWithVirtualScroll({
     const [containerTop, setContainerTop] = useState(0);
     const [scrollTop, setScrollTop] = useState(0);
     const adapterRef = useRef<ScrollAdapter>(null!);
+    const lastScrollRequestRef = useRef<number | null>(null);
 
     // Re-measure viewport height and container offset on resize.
     // useLayoutEffect (not useEffect) so measurements happen synchronously
@@ -130,6 +137,33 @@ export function ListWithVirtualScroll({
             ? createWindowAdapter(getTop, getVH)
             : createContainerAdapter(containerRef, getVH);
     }, [isWindow, containerTop, viewportHeight]);
+
+    // Imperative jump (bookmark restore) — instant, not smooth.
+    useLayoutEffect(() => {
+        if (scrollToIndexRequest == null) {
+            lastScrollRequestRef.current = null;
+            return;
+        }
+        if (elements.length === 0) return;
+        if (scrollToIndexRequest === lastScrollRequestRef.current) return;
+        if (scrollToIndexRequest < 0 || scrollToIndexRequest >= elements.length) return;
+
+        lastScrollRequestRef.current = scrollToIndexRequest;
+        const top = isWindow
+            ? containerTop + scrollToIndexRequest * viewportHeight
+            : scrollToIndexRequest * viewportHeight;
+        setScrollTop(top);
+        setCurrentFocusIndex(scrollToIndexRequest);
+        adapterRef.current?.scrollToIndex(scrollToIndexRequest, 'auto');
+        onIndexChange?.(scrollToIndexRequest);
+    }, [
+        scrollToIndexRequest,
+        elements.length,
+        isWindow,
+        containerTop,
+        viewportHeight,
+        onIndexChange,
+    ]);
 
     // Track scroll position and compute the focused index.
     // The focused index = which item is currently "at the top" of the viewport.

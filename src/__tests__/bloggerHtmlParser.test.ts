@@ -57,6 +57,33 @@ describe('parsePost', () => {
         const post = parsePost(el);
         expect(post.datePublished).toBe('2024-01-15T10:00:00Z');
     });
+
+    it('falls back to date-header when JSON-LD is missing', () => {
+        const doc = new DOMParser().parseFromString(
+            `<div class="date-outer">
+                <h2 class="date-header"><span>Sunday, October 16, 2022</span></h2>
+                <div class="date-posts">
+                    <div class="post-outer">
+                        <h3 class="post-title entry-title"><a href="/p">Title</a></h3>
+                    </div>
+                </div>
+            </div>`,
+            'text/html',
+        );
+        const el = doc.querySelector('.post-outer')!;
+        const post = parsePost(el);
+        expect(post.datePublished).toBe('2022-10-16');
+    });
+
+    it('falls back to permalink year/month when no date-header', () => {
+        const el = createMockElement(`
+            <h3 class="post-title entry-title">
+                <a href="https://example.blogspot.com/2020/10/empty4495_93.html">Title</a>
+            </h3>
+        `);
+        const post = parsePost(el);
+        expect(post.datePublished).toBe('2020-10-01');
+    });
 });
 
 describe('gatherPosts', () => {

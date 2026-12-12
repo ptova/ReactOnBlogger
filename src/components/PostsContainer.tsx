@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Post } from '../types/Post.ts';
 import { getService } from '../services/serviceRegistry.ts';
 import type { PostSource } from '../types/PostSource.ts';
@@ -10,7 +10,18 @@ import { extractImageUrlsFromHtml } from '../shared/contentUtils';
 import { createPortal } from 'react-dom';
 import { ScrollToTopButton } from './ScrollToTopButton';
 import { ListWithVirtualScroll } from './ListWithVirtualScroll';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { getConfig } from '../shared/config.ts';
+import {
+    buildInternalSearchUrl,
+    filterPostsByLabels,
+    findShowingIndex,
+    isBloggerLabelSearchUrl,
+    parseLabelParams,
+    parseShowingParam,
+    showingToExternalCursor,
+    toShowingParam,
+} from '../shared/utils.ts';
 
 // Memoize PostCard so that only cards whose props actually change re-render.
 // This is critical for virtual-scroll performance since the parent re-renders
@@ -91,8 +102,12 @@ function postsReducer(state: State, action: Action): State {
  */
 export function PostsContainer() {
     const params = useParams();
+    const location = useLocation();
+    const [searchParams, setSearchParams] = useSearchParams();
     // Default to 'internal' for any path that isn't /source/external.
     const postSource: PostSource = params.sourceType === 'external' ? 'external' : 'internal';
+    const activeLabels = useMemo(() => parseLabelParams(searchParams), [searchParams]);
+    const labelsKey = activeLabels.join('\0');
     const [state, dispatch] = useReducer(postsReducer, initialState);
     /**
      * Non-null when the image gallery modal is open. Contains all image URLs
@@ -106,23 +121,143 @@ export function PostsContainer() {
      // only one request is in-flight at a time.
      */
     const loadTriggeredRef = useRef(false);
+    /**
+     * Active bookmark date while we locate/scroll to it. Held in state so the
+     * URL sync does not overwrite `?showing=` with the first loaded card.
+     */
+    const [seekTarget, setSeekTarget] = useState<string | null>(() =>
+        parseShowingParam(searchParams.get('showing')),
+    );
+    /**
+     * When the feed was opened with `?showing=`, keep that param on index 0
+     * after landing so refresh still restores. Null for a normal top-of-feed.
+     */
+    const feedSeekRef = useRef<string | null>(seekTarget);
+    /** One-shot seek applied only to the first fetch of this feed session. */
+    const pendingSeekRef = useRef<string | null>(seekTarget);
+    /** Labels for the active feed (SPA `?label=` → Blogger `q=label:"…"`). */
+    const feedLabelsRef = useRef<string[]>(activeLabels);
+    /** One-shot labels applied only to the first fetch of this feed session. */
+    const pendingLabelsRef = useRef<string[] | null>(activeLabels.length > 0 ? activeLabels : null);
+    /** Imperative scroll target for ListWithVirtualScroll after a seek match. */
+    const [scrollToIndexRequest, setScrollToIndexRequest] = useState<number | null>(null);
 
-    // Reset state when switching between internal/external sources.
+    // Reset when switching source or active label filter.
     useEffect(() => {
         dispatch({ type: 'RESET_SOURCE', payload: postSource });
-    }, [postSource]);
+        const currentParams = new URLSearchParams(window.location.search);
+        const seek = parseShowingParam(currentParams.get('showing'));
+        const labels = parseLabelParams(currentParams);
+        feedSeekRef.current = seek;
+        pendingSeekRef.current = seek;
+        feedLabelsRef.current = labels;
+        pendingLabelsRef.current = labels.length > 0 ? labels : null;
+        setSeekTarget(seek);
+        setScrollToIndexRequest(null);
+        loadTriggeredRef.current = false;
+    }, [postSource, labelsKey]);
+
+    /**
+     * Home / brand nav: same-route Link used to no-op. NavBar now navigates with
+     * `state.resetFeed`; clear seek/labels, jump to top, and reload if the feed
+     * was filtered (bookmark seek or label search).
+     */
+    const handledHomeResetRef = useRef<number | null>(null);
+    const [homeScrollPending, setHomeScrollPending] = useState(false);
+    useEffect(() => {
+        const resetAt = (location.state as { resetFeed?: number } | null)?.resetFeed;
+        if (!resetAt || handledHomeResetRef.current === resetAt) return;
+        handledHomeResetRef.current = resetAt;
+
+        const wasFilteredFeed =
+            feedSeekRef.current != null
+            || pendingSeekRef.current != null
+            || seekTarget != null
+            || feedLabelsRef.current.length > 0
+            || (pendingLabelsRef.current?.length ?? 0) > 0;
+
+        feedSeekRef.current = null;
+        pendingSeekRef.current = null;
+        feedLabelsRef.current = [];
+        pendingLabelsRef.current = null;
+        setSeekTarget(null);
+        setScrollToIndexRequest(null);
+        setHomeScrollPending(true);
+
+        if (wasFilteredFeed) {
+            dispatch({ type: 'RESET_SOURCE', payload: postSource });
+            loadTriggeredRef.current = false;
+        } else {
+            dispatch({ type: 'SET_CURRENT_FOCUS_INDEX', payload: 0 });
+        }
+
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        setSearchParams((prev) => {
+            if (!prev.has('showing') && !prev.has('label')) return prev;
+            const next = new URLSearchParams(prev);
+            next.delete('showing');
+            next.delete('label');
+            return next;
+        }, { replace: true });
+    }, [location.state, postSource, seekTarget, setSearchParams]);
+
+    // After home reset, force virtual list to index 0 (null first so duplicate 0 works).
+    useEffect(() => {
+        if (!homeScrollPending) return;
+        if (state.posts.length === 0) return;
+        setScrollToIndexRequest(0);
+        setHomeScrollPending(false);
+    }, [homeScrollPending, state.posts.length]);
 
     /**
      * Fetches the next page of posts from whichever service is active.
      * Handles the full loading lifecycle: sets loading state, dispatches
      * results or errors, and clears loading when done.
+     *
+     * The first fetch of a filtered session seeds the query:
+     * - internal → Blogger `/search` with `q=label:"…"` and/or `updated-max`
+     * - external → Apps Script `startDate` cursor (labels not supported)
      */
     const loadMorePosts = useCallback(async (nextUrl: string | undefined) => {
         dispatch({ type: 'SET_LOADING', payload: true });
         try {
+            const labels = feedLabelsRef.current;
+            let cursor = nextUrl;
+            if (cursor === undefined) {
+                const seek = pendingSeekRef.current;
+                pendingSeekRef.current = null;
+                pendingLabelsRef.current = null;
+                if (postSource === 'internal' && (seek || labels.length > 0)) {
+                    const { MAIN_POST_SOURCE_URL } = await getConfig();
+                    cursor = buildInternalSearchUrl(MAIN_POST_SOURCE_URL, {
+                        labels,
+                        showing: seek,
+                    });
+                } else if (postSource === 'external' && seek) {
+                    cursor = showingToExternalCursor(seek);
+                }
+            }
+
             const loadFn = getService(postSource);
-            const res = await loadFn(nextUrl);
-            dispatch({ type: 'ADD_POSTS', payload: { newPosts: res.newPosts, nextUrl: res.nextUrl } });
+            // Local/sample sources cannot hit Blogger `/search`; keep paging and
+            // filter client-side until we collect a batch (or run out of pages).
+            const matched: Post[] = [];
+            let pageCursor: string | undefined = cursor;
+            let nextUrlOut: string | null = null;
+            for (let page = 0; page < 8; page += 1) {
+                const res = await loadFn(pageCursor);
+                nextUrlOut = res.nextUrl;
+                const serverFiltered = isBloggerLabelSearchUrl(pageCursor ?? null);
+                const batch = (postSource === 'internal' && labels.length > 0 && !serverFiltered)
+                    ? filterPostsByLabels(res.newPosts, labels)
+                    : res.newPosts;
+                matched.push(...batch);
+                if (serverFiltered || labels.length === 0 || matched.length > 0 || !res.nextUrl) {
+                    break;
+                }
+                pageCursor = res.nextUrl;
+            }
+            dispatch({ type: 'ADD_POSTS', payload: { newPosts: matched, nextUrl: nextUrlOut } });
         } catch (err) {
             dispatch({
                 type: 'SET_ERROR',
@@ -156,9 +291,72 @@ export function PostsContainer() {
         });
     }, [state.currentFocusIndex, state.posts.length, state.loading, loadMorePosts, state.nextUrl, state.error]);
 
-    const onIndexChange = (newIndex: number) => {
+    const onIndexChange = useCallback((newIndex: number) => {
         dispatch({ type: 'SET_CURRENT_FOCUS_INDEX', payload: newIndex });
-    };
+    }, []);
+
+    /**
+     * After posts arrive for a bookmark seek: scroll to the matching day, or
+     * keep paging older until we find it / run out of pages.
+     */
+    useEffect(() => {
+        if (!seekTarget || state.loading || state.posts.length === 0) return;
+
+        const idx = findShowingIndex(state.posts, seekTarget);
+        if (idx >= 0) {
+            setScrollToIndexRequest(idx);
+            setSeekTarget(null);
+            return;
+        }
+
+        if (state.nextUrl && !loadTriggeredRef.current) {
+            loadTriggeredRef.current = true;
+            loadMorePosts(state.nextUrl).finally(() => {
+                loadTriggeredRef.current = false;
+            });
+            return;
+        }
+
+        // Exhausted pages without a match — stop seeking, keep whatever is loaded.
+        setSeekTarget(null);
+    }, [seekTarget, state.posts, state.loading, state.nextUrl, loadMorePosts]);
+
+    /**
+     * Keep `?showing=` in sync with the focused post's publish instant (UTC
+     * seconds when available; day-only for date-header fallbacks).
+     * While `seekTarget` is set, hold the bookmark date (do not replace it with
+     * the first card). The first card omits the param unless this feed was
+     * opened from a bookmark seek. Uses replace so scrolling does not spam history.
+     */
+    useEffect(() => {
+        if (seekTarget) {
+            setSearchParams((prev) => {
+                if (prev.get('showing') === seekTarget) return prev;
+                const next = new URLSearchParams(prev);
+                next.set('showing', seekTarget);
+                return next;
+            }, { replace: true });
+            return;
+        }
+
+        const post = state.posts[state.currentFocusIndex];
+        if (!post?.datePublished) return;
+        const showing = toShowingParam(post.datePublished);
+        const omitShowing = state.currentFocusIndex === 0 && !feedSeekRef.current;
+
+        setSearchParams((prev) => {
+            if (omitShowing) {
+                if (!prev.has('showing')) return prev;
+                const next = new URLSearchParams(prev);
+                next.delete('showing');
+                return next;
+            }
+            if (prev.get('showing') === showing) return prev;
+            const next = new URLSearchParams(prev);
+            next.set('showing', showing);
+            return next;
+        }, { replace: true });
+    }, [state.currentFocusIndex, state.posts, setSearchParams, seekTarget]);
 
     /**
      * Keyboard Enter handler: when the user presses Enter on a focused post,
@@ -189,6 +387,7 @@ export function PostsContainer() {
                 buttonScrollDisabled={modalImageUrl !== null}
                 onIndexChange={onIndexChange}
                 onEnter={onEnter}
+                scrollToIndexRequest={scrollToIndexRequest}
             />
 
             {state.loading && (
