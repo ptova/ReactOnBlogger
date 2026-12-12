@@ -10,7 +10,7 @@ import { extractImageUrlsFromHtml } from '../shared/contentUtils';
 import { createPortal } from 'react-dom';
 import { ScrollToTopButton } from './ScrollToTopButton';
 import { ListWithVirtualScroll } from './ListWithVirtualScroll';
-import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getConfig } from '../shared/config.ts';
 import {
     buildInternalSearchUrl,
@@ -103,6 +103,7 @@ function postsReducer(state: State, action: Action): State {
 export function PostsContainer() {
     const params = useParams();
     const location = useLocation();
+    const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     // Default to 'internal' for any path that isn't /source/external.
     const postSource: PostSource = params.sourceType === 'external' ? 'external' : 'internal';
@@ -359,22 +360,51 @@ export function PostsContainer() {
     }, [state.currentFocusIndex, state.posts, setSearchParams, seekTarget]);
 
     /**
+     * Open the image gallery and push `?img=1` so Android/iOS Back closes the
+     * modal (React Router owns history) instead of leaving the feed.
+     */
+    const openImageModal = useCallback((urls: string[]) => {
+        if (urls.length === 0) return;
+        setModalImageUrl(urls);
+        setSearchParams((prev) => {
+            if (prev.get('img') === '1') return prev;
+            const next = new URLSearchParams(prev);
+            next.set('img', '1');
+            return next;
+        });
+    }, [setSearchParams]);
+
+    /**
+     * Close gallery. If we pushed `img=1`, step history back so Back and X
+     * share the same stack; otherwise just clear state.
+     */
+    const closeImageModal = useCallback(() => {
+        setModalImageUrl(null);
+        if (searchParams.get('img') === '1') {
+            navigate(-1);
+        }
+    }, [navigate, searchParams]);
+
+    // Hardware/browser Back removes `img` → drop modal state without navigate(-1).
+    useEffect(() => {
+        if (searchParams.get('img') === '1') return;
+        setModalImageUrl((current) => (current == null ? current : null));
+    }, [searchParams]);
+
+    /**
      * Keyboard Enter handler: when the user presses Enter on a focused post,
      * extract all image URLs from that post's content and open the gallery modal.
      */
     const onEnter = useCallback((index: number) => {
         const post = state.posts[index];
         if (!post) return;
-        const urls = extractImageUrlsFromHtml(post.content);
-        if (urls.length > 0) {
-            setModalImageUrl(urls);
-        }
-    }, [state.posts]);
+        openImageModal(extractImageUrlsFromHtml(post.content));
+    }, [state.posts, openImageModal]);
 
     // Build the element array for the virtual scroll list.
     // MemoizedPostCard avoids re-rendering cards whose post data hasn't changed.
     const elements = state.posts.map((post) => (
-        <MemoizedPostCard key={post.id} post={post} onImageClick={setModalImageUrl} />
+        <MemoizedPostCard key={post.id} post={post} onImageClick={openImageModal} />
     ));
 
     return (
@@ -417,7 +447,7 @@ export function PostsContainer() {
               or keyboard Enter).
             */}
             {modalImageUrl !== null && createPortal(
-                <ImageModal imageUrls={modalImageUrl} isOpen={true} onClose={() => setModalImageUrl(null)} />,
+                <ImageModal imageUrls={modalImageUrl} isOpen={true} onClose={closeImageModal} />,
                 document.body,
             )}
         </>

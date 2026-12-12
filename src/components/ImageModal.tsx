@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
-import { ListWithVirtualScroll } from './ListWithVirtualScroll';
+import type { MouseEvent, UIEvent } from 'react';
 import { preprocessBloggerImageUrl } from '../shared/imageUtils';
 
 interface ImageModalProps {
@@ -14,7 +13,6 @@ interface ImageModalProps {
 
 /**
  * Loading spinner displayed while an image is being fetched.
- * Uses a CSS animation (defined at the bottom of ImageModal) for rotation.
  */
 function ImagePlaceholder({ size }: { size: number }) {
     return (
@@ -37,88 +35,72 @@ function ImagePlaceholder({ size }: { size: number }) {
 }
 
 /**
- * Image wrapper that shows a loading placeholder until the <img> fires onLoad.
- * Tracks loaded state per-URL so multiple images in the gallery don't conflict.
- * Dimensions start at 0 and expand on load to prevent layout shift.
+ * Image wrapper that keeps a full-slide footprint while loading so mobile
+ * scroll-snap does not jump when the bitmap arrives.
  */
 function ImageWithPlaceholder({ src, alt }: { src: string; alt: string }) {
-    const [loaded, setLoaded] = useState<Record<string, boolean>>({});
-    const isLoaded = loaded[src];
+    const [loaded, setLoaded] = useState(false);
+
+    useEffect(() => {
+        setLoaded(false);
+    }, [src]);
 
     return (
-        <>
-            {!isLoaded && <ImagePlaceholder size={48} />}
+        <div
+            style={{
+                position: 'relative',
+                width: '100%',
+                height: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+            }}
+        >
+            {!loaded && <ImagePlaceholder size={48} />}
             <img
                 src={src}
                 alt={alt}
-                onLoad={() => setLoaded((prev) => ({ ...prev, [src]: true }))}
+                onLoad={() => setLoaded(true)}
+                draggable={false}
                 style={{
-                    maxWidth: '95vw',
-                    maxHeight: '90vh',
-                    width: isLoaded ? 'auto' : 0,
-                    height: isLoaded ? 'auto' : 0,
+                    maxWidth: '95%',
+                    maxHeight: '90%',
+                    width: 'auto',
+                    height: 'auto',
                     objectFit: 'contain',
                     borderRadius: '0.5rem',
                     boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-                    visibility: 'visible',
+                    opacity: loaded ? 1 : 0,
+                    transition: 'opacity 0.15s ease-out',
                 }}
             />
-        </>
+        </div>
     );
 }
 
 /**
  * Full-screen image gallery modal.
  *
- * Architecture:
- * - Rendered via createPortal (in PostsContainer) into document.body, so it
- *   escapes the sticky header and layout constraints.
- * - Uses ListWithVirtualScroll in "container" mode to virtualise the image
- *   list, only rendering images near the current scroll position.
- * - Manages browser history so the Back button closes the modal instead of
- *   navigating away. On open, pushes a history entry; on close, calls
- *   history.back() or lets the popstate listener handle it.
- * - Locks body scrolling (overflow: hidden) while open.
+ * - Portal target is document.body (see PostsContainer).
+ * - One scrollport with CSS scroll-snap (no nested virtual list) so mobile
+ *   swipe does not fight a second overflow container.
+ * - Browser Back is owned by the parent via a pushed `?img=1` history entry;
+ *   this component only calls `onClose` (X / overlay / Escape).
  */
 export function ImageModal({ imageUrls, isOpen, onClose }: ImageModalProps) {
     const [currentFocusIndex, setCurrentFocusIndex] = useState(0);
-    /**
-     * Tracks whether we've pushed a history entry for this modal session.
-     * Prevents pushing duplicate entries if the component re-renders while open.
-     */
-    const hasPushedRef = useRef(false);
+    const scrollerRef = useRef<HTMLDivElement>(null);
 
-    // Push a history entry when the modal opens, so the Back button can close it.
     useEffect(() => {
-        if (isOpen && !hasPushedRef.current) {
-            history.pushState({ modal: true }, '');
-            hasPushedRef.current = true;
-        }
-    }, [isOpen]);
-
-    // When the user presses Back (popstate), close the modal instead of navigating.
-    useEffect(() => {
-        const handlePopState = () => {
-            if (hasPushedRef.current) {
-                hasPushedRef.current = false;
-                onClose();
-            }
-        };
-        window.addEventListener('popstate', handlePopState);
-        return () => window.removeEventListener('popstate', handlePopState);
-    }, [onClose]);
+        if (!isOpen) return;
+        setCurrentFocusIndex(0);
+        scrollerRef.current?.scrollTo({ top: 0 });
+    }, [isOpen, imageUrls]);
 
     const handleClose = useCallback(() => {
-        // If we pushed a history entry, go back to trigger the popstate listener
-        // above, which calls onClose. Otherwise, close directly.
-        if (history.state?.modal) {
-            history.back();
-        } else {
-            onClose();
-        }
+        onClose();
     }, [onClose]);
 
-    // Handle Escape key and body scroll lock.
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape' && isOpen) {
@@ -127,78 +109,54 @@ export function ImageModal({ imageUrls, isOpen, onClose }: ImageModalProps) {
         };
 
         if (isOpen) {
+            const prevOverflow = document.body.style.overflow;
             document.body.style.overflow = 'hidden';
             window.addEventListener('keydown', handleKeyDown);
-        } else {
-            document.body.style.overflow = 'unset';
-            window.removeEventListener('keydown', handleKeyDown);
+            return () => {
+                document.body.style.overflow = prevOverflow;
+                window.removeEventListener('keydown', handleKeyDown);
+            };
         }
 
         return () => {
-            document.body.style.overflow = 'unset';
             window.removeEventListener('keydown', handleKeyDown);
         };
     }, [isOpen, handleClose]);
 
     if (!isOpen) return null;
 
-    // Close when clicking the dark overlay (but not when clicking an image).
     const handleOverlayClick = (event: MouseEvent<HTMLDivElement>) => {
         if (event.target === event.currentTarget) {
-            onClose();
+            handleClose();
         }
     };
 
-    const onIndexChange = (newIndex: number) => setCurrentFocusIndex(newIndex);
-
-    // Build gallery elements: each image is a full-viewport-height slide.
-    // URLs are preprocessed to strip Blogger thumbnail sizing for full-res.
-    const elements = imageUrls.map((imageUrl, index) => {
-        const processedUrl = preprocessBloggerImageUrl(imageUrl);
-        return (
-            <div
-                key={index}
-                data-image-index={index}
-                style={{
-                    minHeight: '95vh',
-                    width: '100%',
-                    position: 'relative',
-                    flexShrink: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    scrollSnapAlign: 'start',
-                }}
-            >
-                <ImageWithPlaceholder
-                    src={processedUrl}
-                    alt={`Full size image ${index + 1}`}
-                />
-            </div>
-        );
-    });
+    const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+        const el = event.currentTarget;
+        const slide = el.clientHeight || 1;
+        const next = Math.max(0, Math.min(imageUrls.length - 1, Math.round(el.scrollTop / slide)));
+        setCurrentFocusIndex(next);
+    };
 
     return (
         <div
-            id="modal-scroll-container"
             style={{
                 position: 'fixed',
                 inset: 0,
-                backgroundColor: 'rgba(0, 0, 0, 0.9)',
                 zIndex: 50,
+                backgroundColor: 'rgba(0, 0, 0, 0.9)',
                 backdropFilter: 'blur(4px)',
-                overflowY: 'auto',
+                // Outer shell does not scroll — only the inner snap scroller does.
+                overflow: 'hidden',
             }}
             onClick={handleOverlayClick}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Image gallery"
         >
-            {/*
-              Sticky top bar with close button and page counter.
-              Position: sticky so it stays visible while scrolling images.
-              The height:0 + absolute positioning trick keeps the bar
-              floating without affecting the virtual scroll layout.
-            */}
-            <div style={{ position: 'sticky', top: '1rem', height: 0, zIndex: 10 }}>
+            <div style={{ position: 'absolute', top: '1rem', left: 0, right: 0, zIndex: 10, pointerEvents: 'none' }}>
                 <button
+                    type="button"
                     onClick={handleClose}
                     style={{
                         position: 'absolute',
@@ -210,40 +168,67 @@ export function ImageModal({ imageUrls, isOpen, onClose }: ImageModalProps) {
                         transition: 'all 0.2s',
                         cursor: 'pointer',
                         backdropFilter: 'blur(4px)',
+                        pointerEvents: 'auto',
+                        border: 'none',
                     }}
                     aria-label="Close modal"
-                    onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.4)'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.2)'; }}
                 >
                     <svg style={{ width: '1.5rem', height: '1.5rem' }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                     </svg>
                 </button>
-                <div style={{
-                    position: 'absolute',
-                    top: '1rem',
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-                    color: 'white',
-                    padding: '0.5rem 1rem',
-                    borderRadius: '9999px',
-                    fontSize: '0.875rem',
-                    fontWeight: '500',
-                    backdropFilter: 'blur(4px)',
-                    pointerEvents: 'none',
-                }}>
+                <div
+                    style={{
+                        margin: '0 auto',
+                        width: 'fit-content',
+                        backgroundColor: 'rgba(0, 0, 0, 0.7)',
+                        color: 'white',
+                        padding: '0.5rem 1rem',
+                        borderRadius: '9999px',
+                        fontSize: '0.875rem',
+                        fontWeight: 500,
+                        backdropFilter: 'blur(4px)',
+                    }}
+                >
                     {currentFocusIndex + 1} / {imageUrls.length}
                 </div>
             </div>
-            <ListWithVirtualScroll
-                elements={elements}
-                visibleBuffer={5}
-                onIndexChange={onIndexChange}
-                scrollMode="container"
-            />
-            {/* CSS animation for the loading spinner – defined here to keep
-                it co-located with the component that uses it. */}
+
+            <div
+                ref={scrollerRef}
+                onScroll={handleScroll}
+                onClick={(event) => event.stopPropagation()}
+                style={{
+                    height: '100%',
+                    overflowY: 'auto',
+                    overscrollBehavior: 'contain',
+                    scrollSnapType: 'y mandatory',
+                    WebkitOverflowScrolling: 'touch',
+                }}
+            >
+                {imageUrls.map((imageUrl, index) => {
+                    const processedUrl = preprocessBloggerImageUrl(imageUrl);
+                    return (
+                        <div
+                            key={`${processedUrl}-${index}`}
+                            data-image-index={index}
+                            style={{
+                                height: '100%',
+                                width: '100%',
+                                flexShrink: 0,
+                                scrollSnapAlign: 'start',
+                                scrollSnapStop: 'always',
+                            }}
+                        >
+                            <ImageWithPlaceholder
+                                src={processedUrl}
+                                alt={`Full size image ${index + 1}`}
+                            />
+                        </div>
+                    );
+                })}
+            </div>
+
             <style>{`
                 @keyframes imgSpin {
                     to { transform: translate(-50%, -50%) rotate(360deg); }

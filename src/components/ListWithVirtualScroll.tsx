@@ -114,18 +114,23 @@ export function ListWithVirtualScroll({
     const lastScrollRequestRef = useRef<number | null>(null);
 
     // Re-measure viewport height and container offset on resize.
-    // useLayoutEffect (not useEffect) so measurements happen synchronously
-    // before the browser paints, preventing visual glitches.
+    // Ignore small mobile chrome (URL bar) height jitter — those ~40–80px
+    // swings otherwise reflow every virtual slide and make images "skip".
     useLayoutEffect(() => {
         const updateMetrics = () => {
-            setViewportHeight(window.innerHeight);
+            const nextHeight = window.innerHeight;
+            setViewportHeight((prev) => (Math.abs(prev - nextHeight) < 100 ? prev : nextHeight));
             if (isWindow && containerRef.current) {
                 setContainerTop(containerRef.current.offsetTop);
             }
         };
         updateMetrics();
         window.addEventListener('resize', updateMetrics);
-        return () => window.removeEventListener('resize', updateMetrics);
+        window.visualViewport?.addEventListener('resize', updateMetrics);
+        return () => {
+            window.removeEventListener('resize', updateMetrics);
+            window.visualViewport?.removeEventListener('resize', updateMetrics);
+        };
     }, [isWindow]);
 
     // Rebuild the scroll adapter whenever layout-critical values change.
