@@ -3,18 +3,47 @@
 This script replaces the client-side Blogger API calls with a server-side proxy,
 keeping `BLOGGER_API_KEY` and `FOLLOWED_BLOG_IDS` hidden from the browser.
 
-## Deployment
+## Day-to-day deploy (clasp)
 
-### 1. Create a new Apps Script project
+One-time on each machine:
 
-- Go to https://script.google.com
-- Click **+ New project**
-- Delete the default `Code.js` content and paste the contents of `Code.js`
+```bash
+npm i -g @google/clasp
+clasp login
+```
 
-### 2. Set configuration (choose one)
+Project files in this folder:
 
-**Option A — ScriptProperties (recommended):**
-Run this once in the Apps Script editor's console:
+- `Code.js` — proxy implementation
+- `appsscript.json` — manifest (web app access)
+- `.clasp.json` — `scriptId` (safe to commit)
+- `.claspignore` — only push `Code.js` + `appsscript.json`
+
+Set `IMPLEMENTATION_ID` in the repo-root `.env` to your existing web-app deployment id
+(so the `/macros/s/.../exec` URL does not change). Then:
+
+```bash
+npm run app-script-deploy
+```
+
+That runs `clasp push` and `clasp deploy -i "$IMPLEMENTATION_ID"`. OAuth tokens live in
+`~/.clasprc.json` — no `__Secure-1PSID` cookies.
+
+## First-time setup
+
+### 1. Create / link the Apps Script project
+
+If the project already exists, `.clasp.json` already has the `scriptId`. Otherwise:
+
+```bash
+cd resources/apps-script
+clasp create --type webapp --title "ReactOnBlogger proxy"
+# or: clasp clone <scriptId>
+```
+
+### 2. Set ScriptProperties (recommended)
+
+In the Apps Script editor console:
 
 ```javascript
 PropertiesService.getScriptProperties()
@@ -23,42 +52,36 @@ PropertiesService.getScriptProperties()
     .setProperty('ALLOWED_ORIGINS', '["http://localhost:5173","https://yourblog.com"]');
 ```
 
-**Option B — Hard-coded:**
-Uncomment the fallback lines in `Code.js` and fill in your values.
+Or uncomment the hard-coded fallbacks in `Code.js`.
 
-### 3. Deploy as web app
+### 3. Create the initial web-app deployment
 
-- Click **Deploy > New deployment**
-- **Type:** Web app
+- **Deploy > New deployment > Web app**
 - **Execute as:** Me
 - **Who has access:** Anyone
-- Click **Deploy**
-- Copy the **Web app URL** (looks like `https://script.google.com/macros/s/.../exec`)
+- Copy the **Web app URL** and the **deployment id** → `IMPLEMENTATION_ID` in `.env`
 
 ### 4. Configure the React app
 
-Add the URL to your React config:
+**Development** — `hiddenEnv.json`:
 
-**Development** — in `hiddenEnv.json`:
 ```json
 {
   "APPS_SCRIPT_URL": "https://script.google.com/macros/s/.../exec"
 }
 ```
 
-Or as an environment variable:
+Or:
+
 ```
 VITE_APPS_SCRIPT_URL=https://script.google.com/macros/s/.../exec
 ```
 
-**Production** — add it to the `#HiddenEnv` element's `data-info` attribute in your Blogger theme:
-```html
-<div id="HiddenEnv" data-info='{"MAIN_POST_SOURCE_URL":"...","APPS_SCRIPT_URL":"https://script.google.com/macros/s/.../exec"}'></div>
-```
+**Production** — `#HiddenEnv` `data-info` in the Blogger theme (`npm run theme-build` injects `hiddenEnv.json` into `resources/toDeploy.html` for manual paste).
 
 ## Updating config at runtime
 
-If you used **ScriptProperties**, just update the property without re-deploying:
+ScriptProperties can change without redeploying code:
 
 ```javascript
 PropertiesService.getScriptProperties()
@@ -66,25 +89,21 @@ PropertiesService.getScriptProperties()
     .setProperty('ALLOWED_ORIGINS', '["http://localhost:5173","https://yourblog.com"]');
 ```
 
-If you hard-coded them, edit `Code.js`, save, and deploy a new version.
-
 ## Origin restriction (CORS guard)
 
-The React app sends `?origin=<window.location.origin>` with every request.  The server
-checks it against `ALLOWED_ORIGINS` (from ScriptProperties or hard-coded).  If the list
-is empty, all origins are allowed (useful during development).
+The React app sends `?origin=<window.location.origin>` with every request. The server
+checks it against `ALLOWED_ORIGINS`. If the list is empty, all origins are allowed.
 
-This is defense-in-depth — a motivated attacker can spoof the query parameter — but it
-stops casual scrapers.  Set `ALLOWED_ORIGINS` to your deployed site URL(s) in production.
+This is defense-in-depth — the query parameter can be spoofed — but it stops casual
+scrapers. Set `ALLOWED_ORIGINS` to your site URL(s) in production.
 
 ## Caching
 
-The Apps Script fetches all followed blogs in parallel using `UrlFetchApp.fetchAll`,
-then paginates any remaining pages sequentially. The React app also caches results
-in memory so scrolling back doesn't re-fetch.
+The script fetches followed blogs in parallel (`UrlFetchApp.fetchAll`), with Apps Script
+`CacheService` for repeated date windows. The React app also keeps an in-memory cache.
 
 ## Limits
 
-- 20,000 URL Fetch calls/day (more than enough for personal use)
-- 6 min execution per invocation (the script should finish well within this)
-- 50 MB response data (Blogger posts are small; this won't be an issue)
+- 20,000 URL Fetch calls/day (enough for personal use)
+- 6 min execution per invocation
+- 50 MB response data

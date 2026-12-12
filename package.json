@@ -11,8 +11,9 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "git-deploy": "scripts/git-deploy.sh",
+    "theme-build": "scripts/deploy-theme.sh",
     "theme-deploy": "scripts/deploy-theme.sh",
-    "complete-deploy": "npm run build && npm run git-deploy && npm run theme-deploy",
+    "complete-deploy": "npm run build && npm run git-deploy",
     "app-script-deploy": "scripts/deploy-appscript.sh"
   },
   "dependencies": {
