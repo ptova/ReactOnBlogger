@@ -11,7 +11,7 @@ interface PostCardProps {
 
 // Tailwind class strings are pre-built as constants to avoid object recreation
 // on every render, which would break memo() optimisation in PostsContainer.
-const articleStyles = ['h-[95vh]', 'bg-gray-900', 'rounded-xl', 'p-4', 'sm:p-6', 'md:p-8', 'shadow-lg', 'hover:shadow-xl', 'transition-all', 'duration-300', 'hover:-translate-y-1'].join(' ');
+const articleStyles = ['h-full', 'box-border', 'bg-gray-900', 'rounded-xl', 'p-4', 'sm:p-6', 'md:p-8', 'shadow-lg'].join(' ');
 const titleStyles = ['text-gray-100', 'text-xl', 'sm:text-2xl', 'md:text-3xl', 'font-bold', 'mb-3', 'sm:mb-4', 'leading-tight', 'truncate', 'max-w-full'].join(' ');
 const metaContainerStyles = ['mb-4', 'sm:mb-5', 'pb-3', 'sm:pb-4', 'border-b-2', 'border-gray-800'].join(' ');
 const dateStyles = ['text-gray-400', 'text-sm', 'block', 'mb-3'].join(' ');

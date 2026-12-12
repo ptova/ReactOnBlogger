@@ -112,6 +112,7 @@ export function ListWithVirtualScroll({
     const [scrollTop, setScrollTop] = useState(0);
     const adapterRef = useRef<ScrollAdapter>(null!);
     const lastScrollRequestRef = useRef<number | null>(null);
+    const focusIndexRef = useRef(0);
 
     // Re-measure viewport height and container offset on resize.
     // Ignore small mobile chrome (URL bar) height jitter — those ~40–80px
@@ -158,6 +159,7 @@ export function ListWithVirtualScroll({
             ? containerTop + scrollToIndexRequest * viewportHeight
             : scrollToIndexRequest * viewportHeight;
         setScrollTop(top);
+        focusIndexRef.current = scrollToIndexRequest;
         setCurrentFocusIndex(scrollToIndexRequest);
         adapterRef.current?.scrollToIndex(scrollToIndexRequest, 'auto');
         onIndexChange?.(scrollToIndexRequest);
@@ -170,9 +172,8 @@ export function ListWithVirtualScroll({
         onIndexChange,
     ]);
 
-    // Track scroll position and compute the focused index.
-    // The focused index = which item is currently "at the top" of the viewport.
-    // This drives both the virtualisation window and the parent's auto-load logic.
+    // Track scroll position and compute the focused index with hysteresis so
+    // posts don't flicker/"pop" when the scroll position sits near a boundary.
     useEffect(() => {
         const target = adapterRef.current.getScrollTarget();
         if (!target) return;
@@ -180,14 +181,26 @@ export function ListWithVirtualScroll({
         const handleScroll = () => {
             const newScrollTop = adapterRef.current.getScrollTop();
             setScrollTop(newScrollTop);
-            const newIndex = Math.max(0, Math.round(newScrollTop / viewportHeight));
-            setCurrentFocusIndex(newIndex);
-            onIndexChange?.(newIndex);
+            if (viewportHeight <= 0) return;
+
+            const raw = newScrollTop / viewportHeight;
+            const current = focusIndexRef.current;
+            // Stay on the current slide until we cross ~35% into the neighbor.
+            let next = current;
+            if (raw > current + 0.65) next = Math.floor(raw + 0.35);
+            else if (raw < current - 0.65) next = Math.ceil(raw - 0.35);
+            next = Math.max(0, Math.min(elements.length - 1, next));
+
+            if (next !== current) {
+                focusIndexRef.current = next;
+                setCurrentFocusIndex(next);
+                onIndexChange?.(next);
+            }
         };
 
         target.addEventListener('scroll', handleScroll);
         return () => target.removeEventListener('scroll', handleScroll);
-    }, [viewportHeight, onIndexChange]);
+    }, [viewportHeight, onIndexChange, elements.length]);
 
     // Arrow-up / arrow-down / space keyboard navigation and Enter to activate.
     useEffect(() => {
@@ -236,24 +249,20 @@ export function ListWithVirtualScroll({
         ? { height: elements.length * viewportHeight }
         : { height: '100vh', overflowY: 'auto' };
 
+    // Pixel stride must match scroll math. CSS `vh` drifts on mobile when the
+    // browser chrome shows/hides, while `viewportHeight` is intentionally sticky
+    // — mixing them makes cards pop as the virtual window slides.
     return (
         <div ref={containerRef} style={outerStyle}>
-            {/*
-              Inner container is translated down to position the visible slice.
-              translateY = visibleStart * viewportHeight so the first visible
-              item aligns with the top of the viewport.
-            */}
             <div
                 style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '5vh',
                     transform: `translateY(${visibleStart * viewportHeight}px)`,
-                    paddingTop: '2.5vh',
                 }}
             >
                 {elements.slice(visibleStart, visibleEnd + 1).map((element, index) => (
-                    <div key={visibleStart + index} style={{ height: '95vh' }}>
+                    <div key={visibleStart + index} style={{ height: viewportHeight, flexShrink: 0 }}>
                         {element}
                     </div>
                 ))}
